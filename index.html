@@ -328,7 +328,10 @@ const KB=[
 const log=document.getElementById('log');
 const add=(t,c)=>{const d=document.createElement('div');d.className='m '+c;d.textContent=t;log.appendChild(d);log.scrollTop=log.scrollHeight};
 const answer=q=>{const w=q.toLowerCase();let best=null,sc=0;for(const [k,a] of KB){const s=k.filter(x=>w.includes(x)).length;if(s>sc){sc=s;best=a}}return best||'I don\'t have an answer for that yet. Try asking about projects, skills, AWS or experience, or email Dipti at diptishaw2204@gmail.com.'};
-const ask=q=>{if(!q.trim())return;add(q,'u');const d=document.createElement('div');d.className='m b typing';d.innerHTML='<i></i><i></i><i></i>';log.appendChild(d);log.scrollTop=log.scrollHeight;setTimeout(()=>{d.remove();add(answer(q),'b')},700)};
+const hist=[];
+const ask=async q=>{if(!q.trim())return;add(q,'u');hist.push({role:'user',text:q});const d=document.createElement('div');d.className='m b typing';d.innerHTML='<i></i><i></i><i></i>';log.appendChild(d);log.scrollTop=log.scrollHeight;
+let a;try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:hist})});if(!r.ok)throw new Error('HTTP '+r.status);a=(await r.json()).reply}catch(e){console.error('Diya AI unavailable, using keyword mode',e);await new Promise(z=>setTimeout(z,600));a=answer(q)}
+d.remove();add(a,'b');hist.push({role:'model',text:a})};
 add('Hi, I\'m Diya! 👋 I know all about Dipti\'s experience, projects and skills. What would you like to know?','b');
 const C=['What are her top projects?','Has she worked with AWS?','What is her tech stack?','Is she open to work?'];
 document.getElementById('chips').innerHTML=C.map(c=>`<button type="button">${c}</button>`).join('');
