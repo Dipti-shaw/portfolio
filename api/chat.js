@@ -55,47 +55,62 @@ export default async function handler(req, res) {
     parts: [{ text: String(m.text || "").slice(0, 500) }],
   }));
 
+  const t0 = Date.now();
   const call = (extra) =>
-    fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM }] },
-        contents: history,
-        // Room for Gemini's hidden "thinking" plus the visible answer.
-        generationConfig: { maxOutputTokens: 2048, temperature: 0.4, ...extra },
-      }),
-    });
+    fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:streamGenerateContent?alt=sse`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM }] },
+          contents: history,
+          generationConfig: { maxOutputTokens: 2048, temperature: 0.4, ...extra },
+        }),
+      }
+    );
 
   try {
     // Resume questions need almost no reasoning, so ask for "minimal" thinking (much faster).
-    // Some endpoints only accept the uppercase spelling; as a last resort, send no thinking setting.
+    let used = "minimal";
     let r = await call({ thinkingConfig: { thinkingLevel: "minimal" } });
-    if (r.status === 400) r = await call({ thinkingConfig: { thinkingLevel: "MINIMAL" } });
-    if (r.status === 400) {
-      console.warn("Thinking level rejected; calling without it (slower)");
-      r = await call({});
-    }
-    const data = await r.json();
+    if (r.status === 400) { used = "MINIMAL"; r = await call({ thinkingConfig: { thinkingLevel: "MINIMAL" } }); }
+    if (r.status === 400) { used = "none"; r = await call({}); }
     if (!r.ok) {
-      console.error(data);
-      return res.status(502).json({ error: "AI service error", detail: data?.error?.message });
+      const err = await r.json().catch(() => ({}));
+      console.error("Gemini error", r.status, err);
+      return res.status(502).json({ error: "AI service error", detail: err?.error?.message });
     }
-    const cand = data?.candidates?.[0];
-    const reply = (cand?.content?.parts || [])
-      .filter((p) => p.text && !p.thought)
-      .map((p) => p.text)
-      .join("")
-      .trim();
-    if (!reply) {
-      console.error("Empty reply", cand?.finishReason, JSON.stringify(data).slice(0, 500));
-      return res.status(200).json({
-        reply: "Sorry, I couldn't put that together just now. Try asking again, or email Dipti at diptishaw2204@gmail.com.",
-      });
+
+    // Stream the answer to the browser as plain text, word by word.
+    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-cache" });
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "", sent = 0, first = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        try {
+          const j = JSON.parse(line.slice(5));
+          const text = (j?.candidates?.[0]?.content?.parts || [])
+            .filter((p) => p.text && !p.thought)
+            .map((p) => p.text)
+            .join("");
+          if (text) { if (!first) first = Date.now() - t0; res.write(text); sent += text.length; }
+        } catch {}
+      }
     }
-    return res.status(200).json({ reply });
+    if (!sent) res.write("Sorry, I couldn't put that together just now. Try asking again, or email Dipti at diptishaw2204@gmail.com.");
+    console.log(`Diya: thinking=${used} firstText=${first}ms total=${Date.now() - t0}ms chars=${sent}`);
+    return res.end();
   } catch (e) {
     console.error(e);
-    return res.status(500).json({ error: "Server error" });
+    if (!res.headersSent) return res.status(500).json({ error: "Server error" });
+    return res.end();
   }
 }
