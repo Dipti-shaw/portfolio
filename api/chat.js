@@ -74,7 +74,7 @@ export default async function handler(req, res) {
     const data = await r.json();
     if (!r.ok) {
       console.error(data);
-      return res.status(502).json({ error: "AI service error" });
+      return res.status(502).json({ error: "AI service error", detail: data?.error?.message || data });;
     }
     const reply =
       data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join("") ||
