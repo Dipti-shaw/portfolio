@@ -2,7 +2,7 @@
 // Diya, Dipti's portfolio assistant, answers using Google Gemini.
 // Set GEMINI_API_KEY (required) and GEMINI_MODEL (optional) in Vercel → Settings → Environment Variables.
 
-const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash";
+const MODEL = process.env.GEMINI_MODEL || "gemini-3.6-flash";
 
 const PROFILE = `
 Name: Dipti Shaw. Location: Kolkata, India. Open to relocation and remote work.
@@ -68,9 +68,14 @@ export default async function handler(req, res) {
     });
 
   try {
-    // Ask for quick, low-effort thinking first; if this model rejects that setting, retry without it.
-    let r = await call({ thinkingConfig: { thinkingLevel: "low" } });
-    if (r.status === 400) r = await call({});
+    // Resume questions need almost no reasoning, so ask for "minimal" thinking (much faster).
+    // Some endpoints only accept the uppercase spelling; as a last resort, send no thinking setting.
+    let r = await call({ thinkingConfig: { thinkingLevel: "minimal" } });
+    if (r.status === 400) r = await call({ thinkingConfig: { thinkingLevel: "MINIMAL" } });
+    if (r.status === 400) {
+      console.warn("Thinking level rejected; calling without it (slower)");
+      r = await call({});
+    }
     const data = await r.json();
     if (!r.ok) {
       console.error(data);
